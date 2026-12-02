@@ -25,6 +25,7 @@ logging.basicConfig(
     format="%(asctime)s [%(levelname)s] %(message)s",
     handlers=[logging.StreamHandler(sys.stdout)]
 )
+logging.getLogger("scapy.runtime").setLevel(logging.ERROR)
 logger = logging.getLogger("GhostLANHunter")
 
 load_dotenv()
@@ -36,6 +37,7 @@ SCAN_INTERVAL_SECS = int(os.getenv("SCAN_INTERVAL_SECS", "90"))
 DATA_DIR = os.getenv("DATA_DIR", "/app/data")
 REGISTRY_FILE = os.path.join(DATA_DIR, "known_devices.json")
 METRICS_PORT = int(os.getenv("METRICS_PORT", "8093"))
+ALERT_ON_RANDOMIZED_MAC = os.getenv("ALERT_ON_RANDOMIZED_MAC", "false").lower() == "true"
 
 # Device registry: mac -> dict
 registry: Dict[str, Any] = {
@@ -128,6 +130,11 @@ def scan_network():
             dev = registry["devices"][mac]
             dev["last_seen"] = now
             dev["ip"] = ip
+            if dev.get("hostname", "Unknown") == "Unknown":
+                resolved = resolve_hostname(ip)
+                if resolved != "Unknown":
+                    dev["hostname"] = resolved
+                    save_registry()
             continue
 
         # New MAC detected! Attempt hostname resolution
@@ -141,20 +148,27 @@ def scan_network():
                 matched_device_name = known_host
                 break
 
-        if matched_device_name and randomized:
-            # An existing known device simply refreshed its randomized private MAC!
-            logger.info(
-                "Known device '%s' refreshed randomized MAC to %s (Alert suppressed).",
-                matched_device_name, mac
+        if randomized and (matched_device_name or not ALERT_ON_RANDOMIZED_MAC):
+            # Randomized/Private Wi-Fi MAC rotation (iOS/macOS/Android) — suppress rogue alert
+            reason = (
+                f"matched known device '{matched_device_name}'"
+                if matched_device_name
+                else "private randomized LAA MAC policy"
             )
-            registry["devices"][mac] = {
+            logger.info(
+                "Suppressed rogue alert for randomized MAC %s (IP %s, %s).",
+                mac, ip, reason
+            )
+            entry = {
                 "ip": ip,
                 "hostname": hostname,
                 "mac_type": mac_type,
-                "linked_to": matched_device_name,
                 "first_seen": now,
                 "last_seen": now
             }
+            if matched_device_name:
+                entry["linked_to"] = matched_device_name
+            registry["devices"][mac] = entry
             registry["stats"]["mac_rotations_suppressed"] += 1
             save_registry()
             continue
