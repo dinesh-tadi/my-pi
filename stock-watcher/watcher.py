@@ -152,8 +152,8 @@ def init_db() -> bool:
             )
         """)
 
-        # Clean up any Docker bridge entries from known_devices
-        cursor.execute("DELETE FROM known_devices WHERE ip LIKE '172.%'")
+        # Clean up any Docker bridge entries from known_devices (172.x and 192.168.32+ bridges)
+        cursor.execute("DELETE FROM known_devices WHERE ip NOT LIKE '192.168.1.%'")
         
         # Refresh vendor names for known devices
         cursor.execute("SELECT mac, ip FROM known_devices WHERE vendor = 'Unknown Vendor'")
@@ -954,13 +954,8 @@ def resolve_mac_vendor(mac: str, ip: str = "") -> str:
 
 
 def is_lan_ip(ip: str) -> bool:
-    """Filters out Docker virtual bridges (172.16.x-172.31.x) and loopback."""
-    if ip.startswith(("127.", "169.254.")):
-        return False
-    # Docker default bridges
-    if ip.startswith(("172.17.", "172.18.", "172.19.", "172.20.", "172.21.", "172.22.", "172.23.", "172.24.", "172.25.")):
-        return False
-    return True
+    """Allows only real home LAN IPs (192.168.1.x), filtering out Docker bridges (172.x, 192.168.32+)."""
+    return ip.startswith("192.168.1.")
 
 
 def scan_wifi_devices() -> List[Dict[str, str]]:
@@ -976,9 +971,15 @@ def scan_wifi_devices() -> List[Dict[str, str]]:
                         parts = line.split()
                         if len(parts) >= 6:
                             ip = parts[0]
-                            mac = parts[3].lower()
                             flags = parts[2]
-                            if mac != "00:00:00:00:00:00" and flags != "0x0" and is_lan_ip(ip):
+                            mac = parts[3].lower()
+                            iface = parts[5]
+                            if (
+                                mac != "00:00:00:00:00:00"
+                                and flags != "0x0"
+                                and is_lan_ip(ip)
+                                and not iface.startswith(("br-", "docker", "veth"))
+                            ):
                                 vendor = resolve_mac_vendor(mac, ip)
                                 devices.append({"ip": ip, "mac": mac, "vendor": vendor})
                 break
@@ -1009,6 +1010,11 @@ def check_for_new_devices():
                     (mac, ip, vendor)
                 )
                 conn.commit()
+
+                # Suppress Telegram spam for randomized private LAA MACs (handled by ghost-lan-hunter policy)
+                if is_randomized_mac(mac):
+                    logger.info("Suppressed Wi-Fi alert for randomized private MAC %s (%s)", mac, ip)
+                    continue
 
                 now_local_str = datetime.now().strftime("%I:%M:%S %p") + f" {get_tz_name()}"
                 alert_msg = (
