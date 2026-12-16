@@ -70,9 +70,18 @@ def check_and_heal_db(name: str, path: Path) -> str:
         return "missing_no_backup"
 
     try:
-        conn = sqlite3.connect(f"file:{path.resolve()}?mode=ro", uri=True, timeout=5)
-        res = conn.execute("PRAGMA integrity_check;").fetchone()
-        conn.close()
+        try:
+            conn = sqlite3.connect(f"file:{path.resolve()}?mode=ro", uri=True, timeout=5)
+            res = conn.execute("PRAGMA integrity_check;").fetchone()
+            conn.close()
+        except sqlite3.OperationalError as op_ex:
+            if "readonly" in str(op_ex).lower() or "permission" in str(op_ex).lower():
+                # Root-owned WAL-mode DBs (e.g. Beszel) cannot open -shm rw; inspect immutably
+                conn = sqlite3.connect(f"file:{path.resolve()}?mode=ro&immutable=1", uri=True, timeout=5)
+                res = conn.execute("PRAGMA integrity_check;").fetchone()
+                conn.close()
+            else:
+                raise
         if res and res[0] == "ok":
             return "healthy"
         else:
@@ -82,10 +91,14 @@ def check_and_heal_db(name: str, path: Path) -> str:
         print(f"⚠️ Corruption detected in {name}: {ex}. Attempting auto-restore...", file=sys.stderr)
         backup_file = BACKUP_LATEST_DBS / name
         if backup_file.exists():
-            corrupt_save = path.with_suffix(".corrupt." + datetime.now().strftime("%Y%m%d%H%M%S"))
-            shutil.move(path, corrupt_save)
-            shutil.copy2(backup_file, path)
-            return f"corrupt_auto_healed"
+            try:
+                corrupt_save = path.with_suffix(".corrupt." + datetime.now().strftime("%Y%m%d%H%M%S"))
+                shutil.move(path, corrupt_save)
+                shutil.copy2(backup_file, path)
+                return f"corrupt_auto_healed"
+            except PermissionError as perm_ex:
+                print(f"⚠️ Cannot restore {name} due to permissions: {perm_ex}", file=sys.stderr)
+                return f"corrupt_permission_denied"
         return f"corrupt_no_backup"
 
 
