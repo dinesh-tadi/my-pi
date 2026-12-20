@@ -29,7 +29,7 @@ flowchart TD
     NM -->|"WireGuard Tunnel (1200ms)"| TS
     UI -->|"P2P File Transfer"| STUN
 
-    subgraph Server["🍓 Argon Pi Infrastructure (Raspberry Pi 5)"]
+    subgraph Server["🍓 Argon Pi Infrastructure (Raspberry Pi 4B)"]
         subgraph Ingress["Gateway & Ingress"]
             CADDY["Caddy Reverse Proxy\n(Port 80 & 5050)"]
             AUTH_SRV["Argon Auth Gateway\n(FastAPI • Port 8089)\n/api/health • /api/auth • /api/version"]
@@ -99,7 +99,7 @@ flowchart TD
 sequenceDiagram
     autonumber
     actor Power as Power / Kernel Event
-    participant Pi as Raspberry Pi 5
+    participant Pi as Raspberry Pi 4B
     participant BootCheck as on-boot-check.py (@reboot)
     participant DB as SQLite Databases (*.db)
     participant Backup as Syncthing Backup Archive
@@ -126,7 +126,7 @@ sequenceDiagram
 ```mermaid
 sequenceDiagram
     autonumber
-    participant Pi as Raspberry Pi 5
+    participant Pi as Raspberry Pi 4B
     participant HC as Healthchecks.io (Cloud)
     participant TG as Telegram API
     actor User as Telegram Client (@PiSentinelBot)
@@ -160,7 +160,7 @@ flowchart LR
         MERGE --> DEPLOY["CD Pipeline:\n• Connect to Tailscale WireGuard\n• SSH into Pi\n• scripts/deploy-local.sh"]
     end
 
-    subgraph Pi["Raspberry Pi 5"]
+    subgraph Pi["Raspberry Pi 4B"]
         DEPLOY --> PULL["git pull origin main"]
         PULL --> RELOAD["Reload Systemd Services &\nDocker Containers"]
     end
